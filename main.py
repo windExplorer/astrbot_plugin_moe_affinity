@@ -542,11 +542,19 @@ class MoeAffinityPlugin(Star):
             return None
 
     @staticmethod
-    def _recent_line(recent: list) -> str:
+    def _fmt_delta(value) -> str:
+        """事件增减显示：与前端 signed() 同口径——保留一位小数，整数不带 .0。"""
+        v = round(float(value or 0), 1)
+        if v == 0:
+            return "0"
+        return f"{v:+.1f}".rstrip("0").rstrip(".")
+
+    @classmethod
+    def _recent_line(cls, recent: list) -> str:
         if not recent:
             return ""
         parts = [
-            f"{store.CODE_LABELS.get(item['code'], item['code'])} {int(item['delta']):+d}"
+            f"{store.CODE_LABELS.get(item['code'], item['code'])} {cls._fmt_delta(item['delta'])}"
             for item in recent
         ]
         return "最近互动：" + " · ".join(parts)
@@ -1063,7 +1071,7 @@ class MoeAffinityPlugin(Star):
         )
         if recent:
             parts = [
-                f"{store.CODE_LABELS.get(item['code'], item['code'])} {int(item['delta']):+d}"
+                f"{store.CODE_LABELS.get(item['code'], item['code'])} {self._fmt_delta(item['delta'])}"
                 for item in recent
             ]
             text += "\n最近：" + " · ".join(parts)
