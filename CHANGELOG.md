@@ -1,5 +1,18 @@
 # 更新日志
 
+## v0.16.3 (2026-11-27)
+
+**修复「最近互动」漏出英文事件码 `chat.proactive`**（现象：卡片信息行显示「最近互动：chat.proactive +1 · chat.proactive +1 · …」，而不是中文标签）。
+
+**根因**：事件由 `astrbot_plugin_mine_chat` 主动消息写入（合法事件码 `chat.proactive`，每条 +1），但事件码→中文名的映射表没登记它；展示时 `CODE_LABELS.get(code, code)` 查不到就回退显示原始码。v0.9.1 曾修过同类问题（`import.seed` 漏原文），当时把映射收敛到 `store.CODE_LABELS`，这次是后来新增的事件码没同步进表。
+
+**修复**：
+
+- 后端 `store.py` 的 `CODE_LABELS` 补 `chat.proactive = 主动互动`（卡片与纯文本指令共用）；
+- 前端 `webui-src/src/lib/format.ts` 同步补 `chat.proactive`，并补齐此前遗漏的 `stardust.draw = 星尘` / `stardust.gift = 送礼`，控制台与后端口径一致。
+
+版本 v0.16.2 -> v0.16.3。
+
 ## v0.16.2 (2026-11-26)
 
 **修复控制台背景渐变随滚动移动**（现象：页面内容一长，右上/左上的粉紫光晕跟着内容滚走，看着像背景没固定）。

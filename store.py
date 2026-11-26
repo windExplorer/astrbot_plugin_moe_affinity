@@ -37,6 +37,7 @@ TOP_STAGE_AT = STAGE_TABLE[0][0]
 CODE_LABELS: dict[str, str] = {
     "chat.daily_first": "每日首次",
     "chat.message": "聊天",
+    "chat.proactive": "主动互动",
     "chat.attention": "被叫",
     "chat.praise": "夸奖",
     "chat.negative": "不愉快",

@@ -43,6 +43,7 @@ export function signed(value: number): string {
 export const CODE_LABELS: Record<string, string> = {
   "chat.daily_first": "每日首次",
   "chat.message": "聊天",
+  "chat.proactive": "主动互动",
   "chat.attention": "被叫",
   "chat.praise": "夸奖",
   "chat.negative": "不愉快",
@@ -51,6 +52,8 @@ export const CODE_LABELS: Record<string, string> = {
   "manual.merge": "角色归并",
   "import.seed": "迁移导入",
   "checkin.checkin": "签到",
+  "stardust.draw": "星尘",
+  "stardust.gift": "送礼",
 };
 
 export function codeLabel(code: string): string {
