@@ -735,10 +735,21 @@ class MoeAffinityPlugin(Star):
 
     @staticmethod
     def _at_target(event: AstrMessageEvent) -> str:
+        """取被 @ 的用户 id；@机器人自己（唤醒用）不算查询目标。
+
+        v0.16.1：此前把消息里第一个带 qq 的组件直接当目标，用户习惯
+        「@机器人 + 指令」唤醒时，@ 到的正是机器人自身，/好感度 就变成
+        查「机器人对机器人」的记录，永远返回「暂无好感度记录」。
+        """
+        self_id = str(event.get_self_id() or "").strip()
         for component in getattr(event.message_obj, "message", None) or []:
             qq = getattr(component, "qq", None)
-            if qq and str(qq).isdigit():
-                return str(qq)
+            if not qq:
+                continue
+            qq = str(qq).strip()
+            if not qq.isdigit() or qq == self_id:
+                continue
+            return qq
         return ""
 
     @staticmethod
