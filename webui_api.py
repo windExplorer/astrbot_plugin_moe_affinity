@@ -273,6 +273,149 @@ async def _bound_personas(plugin) -> dict[str, int]:
     return counts
 
 
+async def _binding_rows(plugin) -> list[dict]:
+    """列出所有显式绑定了人格的会话（conversation + umo 级覆盖两处）。
+
+    v0.16.0：给控制台提供「在 WebUI 里改绑」的读取侧。同一个 umo 两处都有值时
+    合并成一行并标 source=both，避免前端重复渲染、也便于发现两处值打架。
+    """
+    rows: dict[str, dict] = {}
+    manager = getattr(plugin.context, "conversation_manager", None)
+    try:
+        conversations = await manager.get_conversations() if manager else []
+    except Exception as exc:
+        logger.debug(f"[moe_affinity] 读取会话绑定失败: {exc}")
+        conversations = []
+    for conv in conversations or []:
+        umo = str(getattr(conv, "user_id", "") or "").strip()
+        pid = str(getattr(conv, "persona_id", "") or "").strip()
+        if not umo or not pid:
+            continue
+        rows[umo] = {
+            "umo": umo,
+            "title": str(getattr(conv, "title", "") or ""),
+            "conversation_id": str(getattr(conv, "cid", "") or ""),
+            "persona_id": pid,
+            "session_config_persona": "",
+            "source": "conversation",
+        }
+
+    try:
+        from astrbot.api import sp
+
+        prefs = await sp.session_get(None, "session_service_config")
+    except Exception as exc:
+        logger.debug(f"[moe_affinity] 读取会话级人格覆盖失败: {exc}")
+        prefs = []
+    for pref in prefs or []:
+        umo = str(getattr(pref, "scope_id", "") or "").strip()
+        value = getattr(pref, "value", None)
+        cfg = value.get("val") if isinstance(value, dict) else None
+        if not isinstance(cfg, dict):
+            continue
+        pid = str(cfg.get("persona_id") or "").strip()
+        if not umo or not pid:
+            continue
+        if umo in rows:
+            rows[umo]["source"] = "both"
+            rows[umo]["session_config_persona"] = pid
+        else:
+            rows[umo] = {
+                "umo": umo,
+                "title": "",
+                "conversation_id": "",
+                "persona_id": pid,
+                "session_config_persona": pid,
+                "source": "session_config",
+            }
+
+    items = list(rows.values())
+    for row in items:
+        role_id = plugin.store.role_of_persona(row["persona_id"])
+        row["role_id"] = role_id or ""
+        row["role_name"] = str(plugin.store.role_alias(role_id) or "") if role_id else ""
+        row["is_system"] = row["persona_id"] == personas.NONE_PERSONA
+    items.sort(key=lambda item: (not item["is_system"], item["persona_id"], item["umo"]))
+    return items
+
+
+async def h_role_bindings(plugin) -> dict:
+    """角色页「会话绑定管理」：列出所有显式绑定人格的会话。"""
+    items = await _binding_rows(plugin)
+    detail = await _current_default(plugin)
+    return ok({
+        "items": items,
+        "total": len(items),
+        "default_persona": detail["persona_id"],
+    })
+
+
+async def h_role_bindings_update(plugin) -> dict:
+    """把选中的会话统一改绑到目标人格，不用逐群发 /persona 命令。
+
+    两处 storage 一起写：
+    1. ``conversation_manager.update_conversation(..., persona_id=)`` —— 核心同时写
+       config override（真正生效的人格）和 conversation.persona_id（旧字段）；
+    2. ``session_service_config.persona_id`` —— umo 级强制人格，插件人格解析的
+       第一优先级，不清掉会继续把好感记到旧角色。
+    """
+    body = await _payload()
+    umos = body.get("umos") or []
+    target = str(body.get("persona_id") or "").strip()
+    if not isinstance(umos, list) or not umos:
+        return err("请先勾选要改绑的会话")
+    if len(umos) > 200:
+        return err("一次最多处理 200 个会话，请分批操作")
+    if not target:
+        return err("缺少目标人格")
+
+    manager = getattr(plugin.context, "persona_manager", None)
+    alive: set[str] = set()
+    for item in getattr(manager, "personas_v3", []) or []:
+        try:
+            name = (
+                str(item.get("name") or "").strip()
+                if hasattr(item, "get")
+                else str(getattr(item, "name", "") or "").strip()
+            )
+            if name:
+                alive.add(name)
+        except Exception:
+            continue
+    if target != personas.NONE_PERSONA and target not in alive:
+        return err(f"人格「{target}」在 AstrBot 里不存在")
+
+    conv_mgr = getattr(plugin.context, "conversation_manager", None)
+    if conv_mgr is None:
+        return err("拿不到 AstrBot 会话管理器，无法改绑")
+
+    from astrbot.api import sp
+
+    updated = 0
+    errors: list[str] = []
+    for raw in umos:
+        umo = str(raw or "").strip()
+        if not umo:
+            continue
+        try:
+            cid = await conv_mgr.get_curr_conversation_id(umo)
+            await conv_mgr.update_conversation(umo, cid, persona_id=target)
+            cfg = await sp.session_get(umo, "session_service_config", {}) or {}
+            if isinstance(cfg, dict) and str(cfg.get("persona_id") or "").strip() != target:
+                cfg = dict(cfg)
+                cfg["persona_id"] = target
+                await sp.session_put(umo, "session_service_config", cfg)
+            updated += 1
+        except Exception as exc:
+            errors.append(f"{umo}: {type(exc).__name__}: {exc}")
+    return ok({
+        "updated": updated,
+        "failed": len(errors),
+        "errors": errors,
+        "persona_id": target,
+    })
+
+
 async def h_roles(plugin) -> dict:
     _sync_personas(plugin)
     roles = plugin.store.list_roles()
@@ -1111,6 +1254,8 @@ def register_apis(plugin) -> None:
         ("/mood", h_mood, ["GET"]),
         ("/rules", h_rules, ["GET"]),
         ("/roles/personas", h_roles_personas, ["GET"]),
+        ("/roles/bindings", h_role_bindings, ["GET"]),
+        ("/roles/bindings/update", h_role_bindings_update, ["POST"]),
         ("/roles/alias", h_role_alias, ["POST"]),
         ("/roles/rename", h_role_rename, ["POST"]),
         ("/roles/merge", h_role_merge, ["POST"]),

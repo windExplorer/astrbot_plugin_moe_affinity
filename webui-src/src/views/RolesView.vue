@@ -4,10 +4,13 @@ import {
   apiMergeRoles,
   apiRolePersonas,
   apiRoles,
+  apiSessionBindings,
   apiSetRoleAlias,
+  apiUpdateSessionBindings,
   type DefaultProbe,
   type RolePersonaRow,
   type RoleRow,
+  type SessionBindingRow,
 } from "../api";
 import { app, bootstrap, notify } from "../state";
 import { timeAgo } from "../lib/format";
@@ -24,6 +27,19 @@ const onlyInUse = ref(true);
 const defaultPersona = ref("");
 const defaultSource = ref("");
 const probes = ref<DefaultProbe[]>([]);
+const bindings = ref<SessionBindingRow[]>([]);
+const bindingsLoading = ref(false);
+const selectedUmos = ref<string[]>([]);
+const bindTarget = ref("");
+const bindVisible = ref(false);
+const bindingMode = ref<"default" | "custom">("default");
+const bindOptions = computed(() =>
+  personas.value
+    .map((p) => p.persona_id)
+    .filter((p) => p !== "[%None]")
+    .concat(defaultPersona.value ? [defaultPersona.value] : [])
+    .filter((p, i, arr) => arr.indexOf(p) === i),
+);
 const sourceStale = computed(() => {
   const s = defaultSource.value;
   return (
@@ -42,10 +58,56 @@ async function load() {
     defaultPersona.value = roleRes.default_persona || "";
     defaultSource.value = roleRes.default_persona_source || "";
     probes.value = roleRes.default_persona_probes || [];
+    await loadBindings();
   } catch (e: any) {
     notify(e?.message || String(e), true);
   } finally {
     busy.value = false;
+  }
+}
+
+async function loadBindings() {
+  bindingsLoading.value = true;
+  try {
+    const res = await apiSessionBindings();
+    bindings.value = res.items || [];
+    selectedUmos.value = [];
+    if (!bindTarget.value && res.default_persona) bindTarget.value = res.default_persona;
+  } catch (e: any) {
+    notify(e?.message || String(e), true);
+  } finally {
+    bindingsLoading.value = false;
+  }
+}
+
+const filteredBindings = computed(() =>
+  bindingMode.value === "default"
+    ? bindings.value.filter((b) => b.persona_id !== defaultPersona.value)
+    : bindings.value,
+);
+
+function openBindDialog(target: string) {
+  if (!selectedUmos.value.length) {
+    notify("请先勾选要改绑的会话", true);
+    return;
+  }
+  bindTarget.value = target || defaultPersona.value;
+  bindVisible.value = true;
+}
+
+async function commitBindings() {
+  if (!selectedUmos.value.length || !bindTarget.value) return;
+  try {
+    const res = await apiUpdateSessionBindings(selectedUmos.value, bindTarget.value);
+    notify(
+      `已改绑 ${res.updated} 个会话${res.failed ? `，失败 ${res.failed} 个：${res.errors.join("；")}` : ""}`,
+      !!res.failed,
+    );
+    bindVisible.value = false;
+    await load();
+    await bootstrap(true);
+  } catch (e: any) {
+    notify(e?.message || String(e), true);
   }
 }
 
@@ -245,6 +307,82 @@ onMounted(load);
     </table>
   </div>
 
+  <div class="card" style="margin-top: 12px">
+    <div class="card-h">
+      <div class="card-t">会话人格绑定</div>
+      <n-tag size="small" round :bordered="false">{{ filteredBindings.length }} 个会话</n-tag>
+      <div class="spacer"></div>
+      <div class="row">
+        <n-switch v-model:value="bindingMode" size="small" />
+        <span class="muted">{{ bindingMode === "default" ? "只看非默认" : "全部" }}</span>
+      </div>
+      <n-button
+        size="small"
+        type="primary"
+        :disabled="!selectedUmos.length"
+        @click="openBindDialog(bindTarget || defaultPersona)"
+      >
+        改绑到{{ bindTarget || defaultPersona || "默认人格" }}
+      </n-button>
+    </div>
+
+    <p class="faint" style="margin: 0 0 12px">
+      这里列出 AstrBot 里<strong>显式绑定了人格</strong>的会话（含 <span class="mono">[%None]</span> 系统值）。
+      勾选后点「改绑」即可把这些会话统一切到指定人格，不用逐群发 <span class="mono">/persona</span> 命令。
+      <strong>改的是 AstrBot 会话配置</strong>，改完后这些会话的新互动才会记到新人格对应的角色；
+      旧角色上的历史分数仍需用上面的「并入默认角色」搬迁。
+    </p>
+
+    <div class="field" style="margin: 0 0 12px; max-width: 320px">
+      <label>目标人格</label>
+      <n-select
+        v-model:value="bindTarget"
+        size="small"
+        filterable
+        :options="bindOptions.map((p) => ({ label: p, value: p }))"
+      />
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 36px"></th>
+          <th>会话</th>
+          <th style="width: 160px">当前人格</th>
+          <th style="width: 160px">归属角色</th>
+          <th style="width: 130px">绑定来源</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in filteredBindings" :key="row.umo">
+          <td><n-checkbox v-model:checked="selectedUmos" :value="row.umo" /></td>
+          <td>
+            <div>{{ row.title || "（无标题对话）" }}</div>
+            <div class="mono faint" style="font-size: 12px">{{ row.umo }}</div>
+          </td>
+          <td class="mono">
+            {{ row.persona_id }}
+            <n-tag v-if="row.is_system" size="tiny" round :bordered="false" type="info">系统值</n-tag>
+          </td>
+          <td>{{ row.role_name || row.role_id || "—" }}</td>
+          <td class="faint">
+            {{ row.source === "both" ? "会话 + 会话级覆盖" : row.source === "session_config" ? "会话级覆盖" : "对话绑定" }}
+            <template v-if="row.session_config_persona && row.session_config_persona !== row.persona_id">
+              <div class="mono" style="font-size: 12px">覆盖值：{{ row.session_config_persona }}</div>
+            </template>
+          </td>
+        </tr>
+        <tr v-if="!filteredBindings.length">
+          <td colspan="5">
+            <div class="empty">
+              {{ bindingsLoading ? "加载中…" : bindingMode === "default" ? "没有非默认人格的绑定会话" : "没有显式绑定人格的会话（都在走全局默认）" }}
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
   <div class="card">
     <div class="card-h">
       <div class="card-t">人格 → 角色</div>
@@ -306,6 +444,22 @@ onMounted(load);
       <div class="row" style="justify-content: flex-end">
         <n-button quaternary @click="mergeVisible = false">取消</n-button>
         <n-button type="primary" @click="commitMerge">确认合并</n-button>
+      </div>
+    </div>
+  </n-modal>
+
+  <n-modal v-model:show="bindVisible">
+    <div class="dialog">
+      <div class="card-h" style="margin: 0"><div class="card-t">批量改绑会话人格</div></div>
+      <p class="muted" style="margin: 0">
+        把选中的 <strong>{{ selectedUmos.length }}</strong> 个会话统一改绑到
+        <span class="mono">{{ bindTarget || defaultPersona }}</span>。
+        这会同时修改 AstrBot 的会话配置与会话级人格覆盖，改完立即生效，<strong>操作不可撤销</strong>。
+        旧人格角色上的历史分数不会自动搬，需另外用「并入默认角色」处理。
+      </p>
+      <div class="row" style="justify-content: flex-end; margin-top: 12px">
+        <n-button quaternary @click="bindVisible = false">取消</n-button>
+        <n-button type="primary" @click="commitBindings">确认改绑</n-button>
       </div>
     </div>
   </n-modal>

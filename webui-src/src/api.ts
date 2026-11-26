@@ -303,6 +303,31 @@ export interface RolePersonaRow {
   last_active_at: number;
 }
 
+export interface SessionBindingRow {
+  umo: string;
+  title: string;
+  conversation_id: string;
+  persona_id: string;
+  session_config_persona: string;
+  source: "conversation" | "session_config" | "both";
+  role_id: string;
+  role_name: string;
+  is_system: boolean;
+}
+
+export interface SessionBindingsData {
+  items: SessionBindingRow[];
+  total: number;
+  default_persona: string;
+}
+
+export interface BindingsUpdateResult {
+  updated: number;
+  failed: number;
+  errors: string[];
+  persona_id: string;
+}
+
 export interface DefaultProbe {
   source: string;
   persona_id?: string;
@@ -410,6 +435,9 @@ export const apiRules = () => apiGet<RulesData>("/rules");
 export const apiMood = (role: string) => apiGet<MoodData>(`/mood?role=${encodeURIComponent(role)}`);
 export const apiRoles = () => apiGet<RoleListData>("/roles");
 export const apiRolePersonas = () => apiGet<RolePersonaData>("/roles/personas");
+export const apiSessionBindings = () => apiGet<SessionBindingsData>("/roles/bindings");
+export const apiUpdateSessionBindings = (umos: string[], persona_id: string) =>
+  apiPost<BindingsUpdateResult>("/roles/bindings/update", { umos, persona_id }, 120000);
 export const apiSetRoleAlias = (role_id: string, alias: string) =>
   apiPost<{ role_id: string; alias: string }>("/roles/alias", { role_id, alias });
 export const apiRenameRole = (role_id: string, name: string) =>

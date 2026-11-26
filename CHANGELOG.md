@@ -1,5 +1,25 @@
 # 更新日志
 
+## v0.16.0 (2026-11-26)
+
+**控制台可直接改绑会话人格：不用再逐群发 `/persona 小叽V5`**（v0.15.3 的处理口径要用户去每个被 `unset` 的群手动发命令，群多时不可行）。
+
+**需求 / 根因**：
+
+1. 显式绑定过 `[%None]`（`/persona unset`）或旧人格（如小叽V4）的会话，按 AstrBot 优先级不会跟全局默认变，插件 `_role_for()` 仍把这些会话的好感记到旧角色。此前唯一解法是逐群发 `/persona 小叽V5`，没有批量入口。
+2. 插件控制台只读得到「某角色有几个会话绑定」（`_bound_personas()` 的统计），没有写接口；`webui_api` 的写操作只有 alias / rename / merge，全是插件自己的 DB，碰不到 AstrBot 的会话配置。
+
+**改法**：
+
+- `webui_api.py` 新增两个路由：
+  - `GET /roles/bindings`：遍历 `conversation_manager.get_conversations()` 的 `persona_id` 与 `sp.session_get(None, "session_service_config")` 的 umo 级 `persona_id`，合并同类项；同一个 umo 两处都有值标 `source=both`，并回填插件角色别名与系统值标记。
+  - `POST /roles/bindings/update`：传 `umos` 列表 + 目标 `persona_id`，逐个调用 `conversation_manager.update_conversation(umo, cid, persona_id=target)`（核心会同时写 config override 与 conversation 表），再同步 `session_service_config.persona_id`；校验人格存在性、单次上限 200、逐个统计成功/失败。
+- 前端 `RolesView.vue` 新增「会话人格绑定」区块：列表可勾选、目标人格下拉（预填当前默认）、「只看非默认」开关，批量改绑前有不可撤销确认弹窗并明确提示「旧角色的历史分数需另外用『并入默认角色』搬迁」。
+- `api.ts` 新增 `SessionBindingRow` / `SessionBindingsData` / `BindingsUpdateResult` 类型与两个 API 函数。
+- `tests/test_bindings.py`：15 项自检全部 PASS（路由注册、两处 storage 读取合并、系统值标记、角色名回填、批量写两处 storage、人格校验、前端接线）。
+
+> 口径不变：改绑只影响**之后**的互动归属，旧角色已有分数仍需用角色页「并入默认角色」搬迁（取最高、不可撤销）。
+
 ## v0.15.3 (2026-11-14)
 
 **补上「控制台显示 V5、记分却还在 V4」的链路分裂，并给 `[%None]` 系统角色一键清理入口**
