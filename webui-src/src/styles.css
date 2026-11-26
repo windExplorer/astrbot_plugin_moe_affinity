@@ -41,9 +41,17 @@ body,
   margin: 0;
 }
 
-body {
+/* 背景固定在视口：渐变放根元素 html 上（根元素背景永远铺满 canvas），
+   body 只留纯色兜底。此前渐变画在 body 上且默认 background-attachment: scroll，
+   在 iframe 里滚动时渐变跟着内容滚，看着像背景没固定。 */
+html {
   background: radial-gradient(1200px 600px at 85% -10%, rgba(139, 124, 246, 0.16), transparent 60%),
     radial-gradient(900px 500px at 0% 0%, rgba(242, 120, 159, 0.12), transparent 55%), var(--bg);
+  background-attachment: fixed;
+}
+
+body {
+  background: var(--bg);
   color: var(--text);
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   font-size: 14px;
